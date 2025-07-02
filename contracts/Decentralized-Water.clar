@@ -7,6 +7,12 @@
 (define-constant ERR_LISTING_NOT_FOUND (err u105))
 (define-constant ERR_NOT_LISTING_OWNER (err u106))
 (define-constant ERR_INSUFFICIENT_PAYMENT (err u107))
+(define-constant ERR_AUCTION_NOT_FOUND (err u200))
+(define-constant ERR_AUCTION_EXPIRED (err u201))
+(define-constant ERR_AUCTION_NOT_EXPIRED (err u202))
+(define-constant ERR_BID_TOO_LOW (err u203))
+(define-constant ERR_NOT_AUCTION_OWNER (err u204))
+
 
 (define-fungible-token water-rights)
 
@@ -167,4 +173,109 @@
     next-listing-id: (var-get next-listing-id),
     contract-owner: CONTRACT_OWNER
   }
+)
+
+
+(define-map water-auctions 
+  uint 
+  {
+    seller: principal,
+    amount: uint,
+    starting-bid: uint,
+    current-bid: uint,
+    highest-bidder: (optional principal),
+    end-block: uint,
+    active: bool
+  }
+)
+
+(define-data-var next-auction-id uint u1)
+
+(define-public (create-auction (amount uint) (starting-bid uint) (duration-blocks uint))
+  (let 
+    (
+      (auction-id (var-get next-auction-id))
+      (user-balance (ft-get-balance water-rights tx-sender))
+      (end-block (+ stacks-block-height duration-blocks))
+    )
+    (asserts! (> amount u0) ERR_INVALID_AMOUNT)
+    (asserts! (> starting-bid u0) ERR_INVALID_PRICE)
+    (asserts! (> duration-blocks u0) ERR_INVALID_AMOUNT)
+    (asserts! (>= user-balance amount) ERR_INSUFFICIENT_BALANCE)
+    
+    (map-set water-auctions auction-id {
+      seller: tx-sender,
+      amount: amount,
+      starting-bid: starting-bid,
+      current-bid: starting-bid,
+      highest-bidder: none,
+      end-block: end-block,
+      active: true
+    })
+    
+    (var-set next-auction-id (+ auction-id u1))
+    (ok auction-id)
+  )
+)
+
+(define-public (place-bid (auction-id uint) (bid-amount uint))
+  (let 
+    (
+      (auction (unwrap! (map-get? water-auctions auction-id) ERR_AUCTION_NOT_FOUND))
+      (current-bid (get current-bid auction))
+      (highest-bidder (get highest-bidder auction))
+    )
+    (asserts! (get active auction) ERR_AUCTION_NOT_FOUND)
+    (asserts! (< stacks-block-height (get end-block auction)) ERR_AUCTION_EXPIRED)
+    (asserts! (not (is-eq tx-sender (get seller auction))) ERR_SELF_TRANSFER)
+    (asserts! (> bid-amount current-bid) ERR_BID_TOO_LOW)
+    (asserts! (>= (stx-get-balance tx-sender) bid-amount) ERR_INSUFFICIENT_PAYMENT)
+    
+    (match highest-bidder
+      previous-bidder (try! (stx-transfer? current-bid contract-caller previous-bidder))
+      true
+    )
+    
+    (try! (stx-transfer? bid-amount tx-sender (as-contract tx-sender)))
+    
+    (map-set water-auctions auction-id 
+      (merge auction { 
+        current-bid: bid-amount, 
+        highest-bidder: (some tx-sender) 
+      }))
+    
+    (ok bid-amount)
+  )
+)
+
+(define-public (finalize-auction (auction-id uint))
+  (let 
+    (
+      (auction (unwrap! (map-get? water-auctions auction-id) ERR_AUCTION_NOT_FOUND))
+      (seller (get seller auction))
+      (amount (get amount auction))
+      (final-bid (get current-bid auction))
+      (winner (get highest-bidder auction))
+    )
+    (asserts! (get active auction) ERR_AUCTION_NOT_FOUND)
+    (asserts! (>= stacks-block-height (get end-block auction)) ERR_AUCTION_NOT_EXPIRED)
+    
+    (map-set water-auctions auction-id (merge auction { active: false }))
+    
+    (match winner
+      winning-bidder (begin
+        (try! (as-contract (stx-transfer? final-bid tx-sender seller)))
+        (try! (ft-transfer? water-rights amount seller winning-bidder))
+        (ok true))
+      (ok true)
+    )
+  )
+)
+
+(define-read-only (get-auction (auction-id uint))
+  (map-get? water-auctions auction-id)
+)
+
+(define-read-only (get-next-auction-id)
+  (var-get next-auction-id)
 )
