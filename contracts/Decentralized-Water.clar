@@ -13,6 +13,13 @@
 (define-constant ERR_BID_TOO_LOW (err u203))
 (define-constant ERR_NOT_AUCTION_OWNER (err u204))
 
+(define-data-var next-escrow-id uint u1)
+
+(define-constant ERR_ESCROW_NOT_FOUND (err u300))
+(define-constant ERR_ESCROW_NOT_ACTIVE (err u301))
+(define-constant ERR_RELEASE_TIME_NOT_REACHED (err u302))
+(define-constant ERR_NOT_ESCROW_PARTY (err u303))
+(define-constant ERR_CONDITIONS_NOT_MET (err u304))
 
 (define-fungible-token water-rights)
 
@@ -278,4 +285,104 @@
 
 (define-read-only (get-next-auction-id)
   (var-get next-auction-id)
+)
+
+(define-map water-escrows 
+  uint 
+  {
+    depositor: principal,
+    beneficiary: principal,
+    amount: uint,
+    release-block: uint,
+    conditions-met: bool,
+    active: bool,
+    arbiter: (optional principal)
+  }
+)
+
+
+(define-public (create-escrow (beneficiary principal) (amount uint) (release-block uint) (arbiter (optional principal)))
+  (let 
+    (
+      (escrow-id (var-get next-escrow-id))
+      (user-balance (ft-get-balance water-rights tx-sender))
+    )
+    (asserts! (> amount u0) ERR_INVALID_AMOUNT)
+    (asserts! (> release-block stacks-block-height) ERR_INVALID_AMOUNT)
+    (asserts! (>= user-balance amount) ERR_INSUFFICIENT_BALANCE)
+    (asserts! (not (is-eq tx-sender beneficiary)) ERR_SELF_TRANSFER)
+    
+    (try! (ft-transfer? water-rights amount tx-sender (as-contract tx-sender)))
+    
+    (map-set water-escrows escrow-id {
+      depositor: tx-sender,
+      beneficiary: beneficiary,
+      amount: amount,
+      release-block: release-block,
+      conditions-met: false,
+      active: true,
+      arbiter: arbiter
+    })
+    
+    (var-set next-escrow-id (+ escrow-id u1))
+    (ok escrow-id)
+  )
+)
+
+(define-public (release-escrow (escrow-id uint))
+  (let 
+    (
+      (escrow (unwrap! (map-get? water-escrows escrow-id) ERR_ESCROW_NOT_FOUND))
+      (beneficiary (get beneficiary escrow))
+      (amount (get amount escrow))
+    )
+    (asserts! (get active escrow) ERR_ESCROW_NOT_ACTIVE)
+    (asserts! (>= stacks-block-height (get release-block escrow)) ERR_RELEASE_TIME_NOT_REACHED)
+    (asserts! (get conditions-met escrow) ERR_CONDITIONS_NOT_MET)
+    
+    (try! (as-contract (ft-transfer? water-rights amount tx-sender beneficiary)))
+    (map-set water-escrows escrow-id (merge escrow { active: false }))
+    (ok amount)
+  )
+)
+
+(define-public (set-escrow-conditions (escrow-id uint) (conditions-met bool))
+  (let 
+    (
+      (escrow (unwrap! (map-get? water-escrows escrow-id) ERR_ESCROW_NOT_FOUND))
+      (depositor (get depositor escrow))
+      (arbiter (get arbiter escrow))
+    )
+    (asserts! (get active escrow) ERR_ESCROW_NOT_ACTIVE)
+    (asserts! (or (is-eq tx-sender depositor) 
+                  (match arbiter some-arbiter (is-eq tx-sender some-arbiter) false)) 
+              ERR_NOT_ESCROW_PARTY)
+    
+    (map-set water-escrows escrow-id (merge escrow { conditions-met: conditions-met }))
+    (ok conditions-met)
+  )
+)
+
+(define-public (cancel-escrow (escrow-id uint))
+  (let 
+    (
+      (escrow (unwrap! (map-get? water-escrows escrow-id) ERR_ESCROW_NOT_FOUND))
+      (depositor (get depositor escrow))
+      (amount (get amount escrow))
+    )
+    (asserts! (get active escrow) ERR_ESCROW_NOT_ACTIVE)
+    (asserts! (is-eq tx-sender depositor) ERR_NOT_ESCROW_PARTY)
+    
+    (try! (as-contract (ft-transfer? water-rights amount tx-sender depositor)))
+    (map-set water-escrows escrow-id (merge escrow { active: false }))
+    (ok amount)
+  )
+)
+
+(define-read-only (get-escrow (escrow-id uint))
+  (map-get? water-escrows escrow-id)
+)
+
+(define-read-only (get-next-escrow-id)
+  (var-get next-escrow-id)
 )
