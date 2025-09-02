@@ -9,6 +9,11 @@ requirements = []
 path = 'contracts/Decentralized-Water.clar'
 clarity_version = 3
 epoch = 3.1
+
+[contracts.Water-Usage-Monitor]
+path = 'contracts/Water-Usage-Monitor.clar'
+clarity_version = 3
+epoch = 3.1
 [repl.analysis]
 passes = ['check_checker']
 
