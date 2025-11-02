@@ -19,6 +19,12 @@ epoch = 3.1
 path = 'contracts/Water-Reputation.clar'
 clarity_version = 3
 epoch = 3.1
+
+[contracts.Water-Leasing]
+path = 'contracts/Water-Leasing.clar'
+clarity_version = 3
+epoch = 3.1
+
 [repl.analysis]
 passes = ['check_checker']
 
